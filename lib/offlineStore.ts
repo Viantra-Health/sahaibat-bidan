@@ -73,6 +73,24 @@ export interface QueuedVisit {
      visit sat on a device unseen. */
   syncStatus: 'pending' | 'synced' | 'failed' | 'rejected';
   syncError?: string;
+
+  /* ── WHO THE SERVER THINKS SHE MIGHT BE ────────────────────────────────
+     Set only on a family planning visit that carried a name and nothing
+     else, and that matched somebody already on the register by that name
+     alone. The server will not link those silently — a shared given name is
+     how an injection reached a three year old's record — and it no longer
+     refuses them outright either, because that sent a midwife off to find by
+     hand a woman the register already had. It hands back WHO it found, and
+     she answers the one question the register cannot: is this the same
+     woman.
+
+     Cleared the moment she answers, either way. */
+  syncCandidate?: {
+    memberId: string;
+    name: string;
+    ageLabel?: string | null;
+    role?: string | null;
+  } | null;
 }
 
 export interface VisitSummary {
@@ -343,10 +361,48 @@ export async function markVisitFailed(localId: string, error: string): Promise<v
 }
 
 /** The server looked at this visit and refused it. Stop retrying; tell her. */
-export async function markVisitRejected(localId: string, error: string): Promise<void> {
+export async function markVisitRejected(
+  localId: string,
+  error: string,
+  candidate?: QueuedVisit['syncCandidate'],
+): Promise<void> {
   const v = await tx<QueuedVisit | undefined>(VISITS, 'readonly', (s) => s.get(localId));
   if (!v) return;
-  await saveVisit({ ...v, syncStatus: 'rejected', syncError: error });
+  await saveVisit({ ...v, syncStatus: 'rejected', syncError: error, syncCandidate: candidate ?? null });
+}
+
+/**
+ * She looked at the candidate and said yes: attach it and send the visit again.
+ *
+ * The id goes onto the visit itself, so the next upload carries a PICKED member
+ * exactly as it would have had she chosen the woman from the register in the
+ * first place — which is what she has just done, with the server's help. The
+ * server trusts a picked id, and its own age guard stands behind that, so a yes
+ * still cannot open an episode on a record that says child.
+ *
+ * The candidate is cleared either way. A question that has been answered must
+ * not be asked again on the next refusal, and a stale yes is worse than no
+ * answer at all.
+ */
+export async function confirmCandidate(localId: string): Promise<boolean> {
+  const v = await tx<QueuedVisit | undefined>(VISITS, 'readonly', (s) => s.get(localId));
+  if (!v || v.syncStatus !== 'rejected' || !v.syncCandidate?.memberId) return false;
+  await saveVisit({
+    ...v,
+    memberId: v.syncCandidate.memberId,
+    syncStatus: 'pending',
+    syncError: undefined,
+    syncCandidate: null,
+  });
+  return true;
+}
+
+/** She said no. The visit stays refused, and stops asking. */
+export async function rejectCandidate(localId: string, note: string): Promise<boolean> {
+  const v = await tx<QueuedVisit | undefined>(VISITS, 'readonly', (s) => s.get(localId));
+  if (!v || v.syncStatus !== 'rejected') return false;
+  await saveVisit({ ...v, syncError: note, syncCandidate: null });
+  return true;
 }
 
 /**

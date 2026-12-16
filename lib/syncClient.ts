@@ -65,8 +65,22 @@ async function runSync(): Promise<SyncResult> {
         /* The server answered about THIS visit and said no. That is a refusal,
            not a failure to reach it, and another attempt will get the same
            answer -- the three stuck visits found in testing were all database
-           check constraints on gestational_weeks. */
-        await markVisitRejected(r.localId, r.error ?? 'Unknown error');
+           check constraints on gestational_weeks.
+
+           EXCEPT WHEN IT IS A QUESTION. A family planning visit that carried a
+           name and nothing else, and matched somebody already on the register
+           by that name alone, comes back with `candidate`: who the server
+           found. It will not link that silently, and refusing it outright sent
+           her to find by hand a woman the register already had. Carried onto
+           the visit so the banner can ask her; an answer either way clears it.
+           A build of the server that does not send one is unchanged here. */
+        await markVisitRejected(r.localId, r.error ?? 'Unknown error',
+          r.candidate?.memberId ? {
+            memberId: String(r.candidate.memberId),
+            name: String(r.candidate.name ?? ''),
+            ageLabel: r.candidate.ageLabel ?? null,
+            role: r.candidate.role ?? null,
+          } : null);
         failed++;
       }
     }

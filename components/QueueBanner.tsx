@@ -25,7 +25,10 @@
 // and worded differently for that reason, and the refused count never hides.
 
 import { useCallback, useEffect, useState } from 'react';
-import { queueCounts, getRejectedVisits, retryRejectedVisits, discardRejectedVisit } from '@/lib/offlineStore';
+import {
+  queueCounts, getRejectedVisits, retryRejectedVisits, discardRejectedVisit,
+  confirmCandidate, rejectCandidate,
+} from '@/lib/offlineStore';
 import { syncPendingVisits } from '@/lib/syncClient';
 import { useLang } from '@/lib/lang';
 
@@ -38,7 +41,12 @@ export default function QueueBanner() {
      one piece of advice — "re-record it with the gestational age filled in" —
      which was wrong for a stuck delivery that already had one. A banner that
      cannot say which record it means sends her looking through the register. */
-  const [stuck, setStuck] = useState<Array<{ localId: string; name: string; visitType: string; why: { id: string; en: string } | null }>>([]);
+  const [stuck, setStuck] = useState<Array<{
+    localId: string; name: string; visitType: string; why: { id: string; en: string } | null;
+    /* Who the server found by name, when it found somebody and will not link
+       her silently. Present means this line is a QUESTION, not a dead end. */
+    candidate: { memberId: string; name: string; ageLabel?: string | null; role?: string | null } | null;
+  }>>([]);
   const [retrying, setRetrying] = useState(false);
   /* ── THE ONE SHE IS ARMED TO THROW AWAY ────────────────────────────────
      Discarding loses a clinical record that is on no other device, so it is
@@ -72,6 +80,7 @@ export default function QueueBanner() {
         name: String(r?.motherName || '—'),
         visitType: String(r?.visitType || ''),
         why: whyRefused(r),
+        candidate: r?.syncCandidate?.memberId ? r.syncCandidate : null,
       })));
     }).catch(() => {});
   }, []);
@@ -119,6 +128,66 @@ export default function QueueBanner() {
                   <strong style={{ fontWeight: 700 }}>{r.name}</strong>
                   {r.visitType && <span style={{ opacity: .85 }}>{` · ${r.visitType}`}</span>}
                   {r.why && <span style={{ opacity: .85 }}>{` — ${isEN ? r.why.en : r.why.id}`}</span>}
+                  {/* ── A REFUSAL THAT IS REALLY A QUESTION ──────────────
+                      The server matched her name to somebody already on the
+                      register and will not link them silently: a shared given
+                      name is how an injection reached a three year old's
+                      record. It used to refuse outright, which was right about
+                      the danger and wrong about what to do with it — she was
+                      sent to find by hand a woman the register already had.
+
+                      So it hands back who it found and she answers. She is the
+                      one standing in front of the patient; the register is
+                      not. A child is never offered here — the server refuses
+                      those before they reach her. */}
+                  {r.candidate && (
+                    <div style={{ marginTop: 4, fontWeight: 400 }}>
+                      <span>
+                        {t(`Apakah ini dia? ${r.candidate.name}`,
+                           `Is this her? ${r.candidate.name}`)}
+                        {r.candidate.ageLabel ? `, ${r.candidate.ageLabel}` : ''}
+                      </span>
+                      <span style={{ whiteSpace: 'nowrap' }}>
+                        {' '}
+                        <button
+                          onClick={async () => {
+                            const ok = await confirmCandidate(r.localId);
+                            setDiscarded(ok
+                              ? t(`Dikirim ulang atas nama ${r.candidate!.name}.`,
+                                  `Resent for ${r.candidate!.name}.`)
+                              : t('Kunjungan itu sudah berubah di perangkat ini.',
+                                  'That visit has changed on this device.'));
+                            if (ok) await syncPendingVisits();
+                            read();
+                          }}
+                          style={{
+                            background: 'transparent', border: '1px solid #B3261E',
+                            borderRadius: 7, padding: '2px 8px', minHeight: 32,
+                            font: 'inherit', fontWeight: 700, cursor: 'pointer', color: '#B3261E',
+                          }}
+                        >
+                          {t('Ya, ini dia', 'Yes, that is her')}
+                        </button>
+                        {' '}
+                        <button
+                          onClick={async () => {
+                            await rejectCandidate(r.localId, t(
+                              'Bukan orang yang sama. Buka ibunya dari daftar register lalu catat ulang, atau daftarkan dia lewat "Klien KB baru".',
+                              'Not the same woman. Open her from the register and record it again, or register her through "New family planning client".',
+                            ));
+                            read();
+                          }}
+                          style={{
+                            background: 'transparent', border: 'none', padding: '2px 6px',
+                            font: 'inherit', cursor: 'pointer', color: '#B3261E',
+                            textDecoration: 'underline',
+                          }}
+                        >
+                          {t('Bukan', 'No')}
+                        </button>
+                      </span>
+                    </div>
+                  )}
                   {/* ── AND A WAY TO BE RID OF IT ────────────────────────
                       Some refusals are permanent by nature: the server will
                       say no to this visit for as long as it exists, because
