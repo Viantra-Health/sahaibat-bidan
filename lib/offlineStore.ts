@@ -377,6 +377,47 @@ export async function retryRejectedVisits(): Promise<number> {
   return rejected.length;
 }
 
+/**
+ * Throw ONE refused visit away, deliberately, because it can never be sent.
+ *
+ * WHY THIS HAS TO EXIST
+ *
+ * retryRejectedVisits above covers the refusal that gets FIXED at the other
+ * end. It does nothing for the other kind, and the other kind is now the
+ * common one: a visit the server will refuse for as long as it exists, because
+ * of what the visit itself says.
+ *
+ * Reported 16 Dec 2026 from DEMO Desa Shindy. A family planning contact
+ * recorded against a bare first name is refused -- correctly, since matching
+ * family planning on a first name alone is how an injection reached a three
+ * year old's record -- and the banner told her to record it again, which she
+ * can. But the refused one stayed. Every screen carried a red "1 visit
+ * REFUSED" that she could not clear, that "Coba kirim lagi" could not clear,
+ * and that nothing else offered to clear. The only escape was clearing site
+ * data, which would have taken everything else queued with it.
+ *
+ * A warning that cannot be cleared by doing the right thing stops being read.
+ * That is how the next real refusal gets ignored.
+ *
+ * REJECTED ONLY, AND BY ID.
+ *
+ * It refuses to touch anything else. 'pending' is a clinical record waiting for
+ * signal and deleting one loses a visit nobody else has; 'failed' is a network
+ * problem that clears itself; 'synced' belongs to pruneSyncedVisits and is
+ * already in the record. Only a visit the SERVER has looked at and said no to
+ * can be discarded here, and only the one named.
+ *
+ * Returns what it did, so the caller can say so rather than guess -- false when
+ * the visit had already gone, or changed status underneath it.
+ */
+export async function discardRejectedVisit(localId: string): Promise<boolean> {
+  const all = await getAllVisits();
+  const v = all.find((x) => x.localId === localId);
+  if (!v || v.syncStatus !== 'rejected') return false;
+  await tx(VISITS, 'readwrite', (s) => s.delete(localId));
+  return true;
+}
+
 /** Synced visits older than `days`. The queue is not an archive — but nothing
  *  unsynced is ever eligible, whatever its age. */
 export async function pruneSyncedVisits(days = 30): Promise<number> {
