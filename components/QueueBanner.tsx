@@ -295,6 +295,37 @@ function whyRefused(r: any): { id: string; en: string } | null {
           en: 'something here is not recognised by the server — contact your coordinator' };
   }
 
+  /* ── A KB CONTACT WITH NO WOMAN ATTACHED TO IT ───────────────────────────
+     A family-planning episode is keyed on a member id, so the server refuses
+     one it cannot attach — and it was refusing with the token
+     `kb_requires_member`, which is what this banner then printed, verbatim, on
+     a midwife's screen. An injection contact sat refused on a device for
+     twelve days in Dec 2026 for exactly that reason: the visit carried only a
+     name, the server's match ladder fell to its name tier and landed on a
+     young child who shared it, and the pregnancy gate refused the
+     registration. None of that was on her screen, so the clinic read "DITOLAK
+     server", drew its own conclusion about the age it could see, corrected a
+     record in DOK — which that sync never reads — and pressed "Coba kirim
+     lagi" for twelve days. (This repository is public: the case is in the
+     private ticket and in the sahaibat-healthcare PR, not here.)
+
+     BOTH SPELLINGS ARE MATCHED. The server now sends a sentence instead of the
+     token, but every visit already sitting rejected on a device still carries
+     the token in its syncError, and those are the ones this was written for:
+     they get a readable explanation on the next render, with no resend and no
+     app update able to reach them any other way.
+
+     SHE IS NOT SENT BACK TO THE FORM. Nothing on it is wrong. What is missing
+     is the LINK to a woman, and there are exactly two ways to supply it. */
+  if (/kb_requires_member/i.test(err) || /belum tersambung ke ibu/i.test(err)) {
+    return {
+      id: 'belum tersambung ke ibu di register — buka ibunya dari daftar register lalu catat ulang, '
+        + 'atau daftarkan dia lewat "Klien KB baru" dengan NIK, nomor HP, atau tanggal lahir',
+      en: 'not attached to any woman on the register — open her from the register and record it again, '
+        + 'or register her through "New family planning client" with a NIK, phone number or date of birth',
+    };
+  }
+
   // Not a constraint we have a sentence for. Show what the server said.
   const short = err.length > 120 ? `${err.slice(0, 117)}…` : err;
   return { id: short, en: short };
