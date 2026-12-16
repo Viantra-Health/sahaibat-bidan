@@ -25,7 +25,7 @@
 // and worded differently for that reason, and the refused count never hides.
 
 import { useCallback, useEffect, useState } from 'react';
-import { queueCounts, getRejectedVisits, retryRejectedVisits } from '@/lib/offlineStore';
+import { queueCounts, getRejectedVisits, retryRejectedVisits, discardRejectedVisit } from '@/lib/offlineStore';
 import { syncPendingVisits } from '@/lib/syncClient';
 import { useLang } from '@/lib/lang';
 
@@ -38,8 +38,15 @@ export default function QueueBanner() {
      one piece of advice — "re-record it with the gestational age filled in" —
      which was wrong for a stuck delivery that already had one. A banner that
      cannot say which record it means sends her looking through the register. */
-  const [stuck, setStuck] = useState<Array<{ name: string; visitType: string; why: { id: string; en: string } | null }>>([]);
+  const [stuck, setStuck] = useState<Array<{ localId: string; name: string; visitType: string; why: { id: string; en: string } | null }>>([]);
   const [retrying, setRetrying] = useState(false);
+  /* ── THE ONE SHE IS ARMED TO THROW AWAY ────────────────────────────────
+     Discarding loses a clinical record that is on no other device, so it is
+     never one tap. The first tap arms this; the second does it. No
+     window.confirm: nothing else in this app uses one, and a native dialog on
+     a phone in a village is a dialog that gets dismissed without being read. */
+  const [arming, setArming] = useState<string | null>(null);
+  const [discarded, setDiscarded] = useState<string | null>(null);
   /* What the last press actually achieved. Without this the button was a
      mystery: a tester pressed it, six refused visits stayed six, and there was
      nothing on screen to say whether it had run, done nothing, or failed. The
@@ -61,6 +68,7 @@ export default function QueueBanner() {
          cannot say which mother it means -- the exact failure it was built to
          fix. The fallback hid the mistake perfectly. */
       setStuck(rows.slice(0, 5).map((r: any) => ({
+        localId: String(r?.localId || ''),
         name: String(r?.motherName || '—'),
         visitType: String(r?.visitType || ''),
         why: whyRefused(r),
@@ -107,10 +115,51 @@ export default function QueueBanner() {
           {stuck.length > 0 && (
             <ul style={{ fontWeight: 400, margin: '6px 0 0', paddingLeft: 18 }}>
               {stuck.map((r, i) => (
-                <li key={i} style={{ marginBottom: 2 }}>
+                <li key={r.localId || i} style={{ marginBottom: 4 }}>
                   <strong style={{ fontWeight: 700 }}>{r.name}</strong>
                   {r.visitType && <span style={{ opacity: .85 }}>{` · ${r.visitType}`}</span>}
                   {r.why && <span style={{ opacity: .85 }}>{` — ${isEN ? r.why.en : r.why.id}`}</span>}
+                  {/* ── AND A WAY TO BE RID OF IT ────────────────────────
+                      Some refusals are permanent by nature: the server will
+                      say no to this visit for as long as it exists, because
+                      of what the visit itself says. Re-recording it correctly
+                      is the fix, and she can do that -- but before this there
+                      was no way to clear the refused one afterwards. It sat
+                      red on every screen, "Coba kirim lagi" could not shift
+                      it, and the only escape was clearing site data, which
+                      takes everything else queued with it. A warning that
+                      cannot be cleared by doing the right thing stops being
+                      read, and that is how the NEXT refusal gets ignored.
+
+                      Two taps, never one, and the second says what goes. */}
+                  {r.localId && (
+                    <span style={{ whiteSpace: 'nowrap' }}>
+                      {' '}
+                      <button
+                        onClick={async () => {
+                          if (arming !== r.localId) { setArming(r.localId); return; }
+                          setArming(null);
+                          const gone = await discardRejectedVisit(r.localId);
+                          setDiscarded(gone
+                            ? t(`Kunjungan ${r.name} dibuang dari perangkat ini. Catat ulang kalau kunjungan itu memang terjadi.`,
+                                `${r.name}'s visit was discarded from this device. Record it again if the visit did happen.`)
+                            : t('Kunjungan itu sudah tidak ada di perangkat ini.',
+                                'That visit is no longer on this device.'));
+                          setRetryOutcome(null);
+                          read();
+                        }}
+                        style={{
+                          background: 'transparent', border: 'none', padding: '2px 4px',
+                          font: 'inherit', fontWeight: 700, cursor: 'pointer',
+                          color: '#B3261E', textDecoration: 'underline',
+                        }}
+                      >
+                        {arming === r.localId
+                          ? t('Yakin? Buang kunjungan ini', 'Sure? Discard this visit')
+                          : t('Buang', 'Discard')}
+                      </button>
+                    </span>
+                  )}
                 </li>
               ))}
               {/* ── EIGHT REFUSED, FIVE NAMED, AND NOTHING SAYING SO ──────
@@ -158,8 +207,19 @@ export default function QueueBanner() {
                     ? t('Tidak ada yang perlu dikirim lagi.', 'Nothing left to resend.')
                     : left === 0
                       ? t(`${tried} kunjungan berhasil masuk catatan.`, `${tried} visits reached the record.`)
+                      /* ── "NOT FIXED YET" PROMISES SOMETHING NOBODY OWES ──
+                         This said the cause had not been fixed on the server
+                         yet, which invites her to press again tomorrow. True
+                         for a refusal somebody is working on; false and
+                         misleading for the ordinary kind, where the server
+                         will refuse this visit for as long as it exists
+                         because of what the visit says. She pressed it for
+                         twelve days on exactly that kind. So it now points at
+                         the reason beside each name and at the two things
+                         that actually end it. */
                       : through === 0
-                        ? t(`${left} kunjungan masih ditolak — penyebabnya belum diperbaiki di server.`, `${left} still refused — the cause has not been fixed yet.`)
+                        ? t(`${left} kunjungan masih ditolak. Baca alasannya di atas: perbaiki lalu catat ulang, atau buang kunjungan itu.`,
+                            `${left} still refused. Read the reason above: correct it and record the visit again, or discard it.`)
                         : t(`${through} masuk catatan, ${left} masih ditolak.`, `${through} reached the record, ${left} still refused.`),
                 );
               } finally {
@@ -182,6 +242,14 @@ export default function QueueBanner() {
           {retryOutcome && !retrying && (
             <p style={{ marginTop: 7, fontSize: 12.5, lineHeight: 1.5, color: '#8A5D06' }}>
               {retryOutcome}
+            </p>
+          )}
+          {/* What a discard actually did, in the same place a retry reports
+              itself. A record leaving the device silently is the one thing
+              worse than it staying. */}
+          {discarded && (
+            <p style={{ marginTop: 7, fontSize: 12.5, lineHeight: 1.5, color: '#8A5D06' }}>
+              {discarded}
             </p>
           )}
         </div>
